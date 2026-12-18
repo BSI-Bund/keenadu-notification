@@ -1,14 +1,14 @@
 # Keenadu warning plugin
 
-Code for the victim-facing warning banner plugin for the Keenadu (gen-v4, `com.ak.*`) Android malware that is loaded into `system_server` through the malware's own plugin mechanism.
+Code for the victim-facing warning banner plugin for the Keenadu (gen-v3 and gen-v4, `com.ak.*`) Android malware that is loaded into `system_server` through the malware's own plugin mechanism.
 
 | File | Role |
 |---|---|
-| `WarnBannerPlugin.java` | The plugin. A system overlay banner in BSI style (white header with BSI logo and wordmark, red body with warning text and countdown), and a status-bar notification after dismissal that repeats the warning text. German if the device's primary language is German, English otherwise. |
+| `WarnBannerPlugin.java` | The plugin. A system overlay banner in BSI style (white header with the BSI logo at the left and the wordmark at the right, red body with warning text and countdown), and a status-bar notification after dismissal that repeats the warning text. German if the device's primary language is German, English otherwise. |
 
 ## Current build
 
-The current build as it is served to Keenadu bots can be found here: <https://github.com/BSI-Bund/keenadu-notification/releases/download/v1.0/warning.rf>
+The current build as it is served to Keenadu bots can be found here: <https://github.com/BSI-Bund/keenadu-notification/releases/download/v1.1/warning.rf>
 
 ## How it works
 
@@ -60,6 +60,18 @@ d8 --release --min-api 26 --lib <android.jar> --output dex classes/keenadu/warni
 
 This produces `dex/classes.dex`. Packaging it for delivery to infected devices is deliberately
 not published.
+
+## Changelog
+
+### v1.1
+
+- Banner header laid out anew: the BSI logo sits at the left edge, the wordmark at the right
+  edge. The logo keeps the protected zone that the federal style guide requires, and the
+  header scales down as a whole on narrow screens.
+
+### v1.0 (2026-12-08)
+
+- First release.
 
 ## Reporting issues
 

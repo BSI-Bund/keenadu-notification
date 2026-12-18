@@ -38,6 +38,7 @@ import android.graphics.Color;
 import android.graphics.PixelFormat;
 import android.graphics.Typeface;
 import android.graphics.drawable.BitmapDrawable;
+import android.graphics.drawable.Drawable;
 import android.util.Base64;
 import android.os.Bundle;
 import android.os.Handler;
@@ -51,6 +52,7 @@ import android.util.Log;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -425,14 +427,7 @@ public final class WarnBannerPlugin {
         });
         scroll.addView(root);
 
-        LinearLayout header = new LinearLayout(ctx);
-        header.setOrientation(LinearLayout.HORIZONTAL);
-        header.setGravity(Gravity.CENTER_VERTICAL);
-        header.setBackgroundColor(Color.WHITE);
-        header.setPadding(pad, pad, pad, pad);
-        root.addView(header);
-        addHeaderImage(ctx, header, BSI_LOGO_B64, 140, ImageView.ScaleType.FIT_START);
-        addHeaderImage(ctx, header, BSI_MARK_B64, 130, ImageView.ScaleType.FIT_END);
+        root.addView(new Header(ctx));
 
         LinearLayout body = new LinearLayout(ctx);
         body.setOrientation(LinearLayout.VERTICAL);
@@ -489,26 +484,145 @@ public final class WarnBannerPlugin {
         return scroll;
     }
 
-    /* The PNGs are embedded at full resolution, so the on-screen size comes
-     * from maxWidthDp, not from the bitmap's pixel size. */
-    private static void addHeaderImage(Context ctx, LinearLayout header, String b64,
-                                       int maxWidthDp, ImageView.ScaleType align) {
-        try {
-            byte[] png = Base64.decode(b64, Base64.DEFAULT);
-            Bitmap bmp = BitmapFactory.decodeByteArray(png, 0, png.length);
-            if (bmp == null) {
-                return;
+    /* White header: the logo at the left edge, the wordmark at the right edge,
+     * smaller and lower. It places the two images itself, from the width the
+     * banner is given on each measure pass, which changes with a rotation.
+     *
+     * The federal style guide (styleguide.bundesregierung.gov.de, section
+     * "Bildwortmarke") gives the logo a protected zone that stays white and
+     * free of any other element: one eagle wide at its sides, one eagle high
+     * above and below it. ADLER_SIZE_DP is that distance. Everything around
+     * the logo is derived from it: the distance to the left and top edge of
+     * the banner, to the red body below and to the wordmark. The wordmark
+     * keeps the same distance to the right edge.
+     *
+     * The sizes are in dp and taken from the reference layout, drawn for a
+     * banner 800dp wide. Image widths follow from the bitmaps. A banner too
+     * narrow for the header at these sizes gets all of them scaled down
+     * together, the protected zone with the logo; a wider one only gets more
+     * room between the images. */
+    private static final class Header extends ViewGroup {
+        private static final float LOGO_HEIGHT_DP = 116;
+        private static final float MARK_HEIGHT_DP = 52;
+        /* Top edge of the wordmark below the top edge of the logo. */
+        private static final float MARK_DROP_DP = 47;
+
+        /* Measured in the embedded PNGs and to be measured again if one is
+         * replaced. The logo is 270 pixels high and its eagle 98 wide and 91
+         * high; the width, the larger of the two, is used on all sides. Both
+         * PNGs have a transparent border of 8 pixels around the artwork,
+         * which counts towards the protected zone. The wordmark is 329 pixels
+         * high. */
+        private static final float ADLER_SIZE_DP = LOGO_HEIGHT_DP * 98 / 270;
+        private static final float LOGO_BORDER_DP = LOGO_HEIGHT_DP * 8 / 270;
+        private static final float MARK_BORDER_DP = MARK_HEIGHT_DP * 8 / 329;
+        private static final float ROUNDING_DP = 8;
+
+        /* Null if the image could not be decoded; the header then shows the
+         * other one, or stays white. */
+        private final ImageView logo;
+        private final ImageView mark;
+        /* Width of the header at full size, in dp. */
+        private final float fullWidthDp;
+
+        Header(Context ctx) {
+            super(ctx);
+            setBackgroundColor(Color.WHITE);
+            logo = addImage(ctx, BSI_LOGO_B64);
+            mark = addImage(ctx, BSI_MARK_B64);
+            /* Three protected zones side by side, left of the logo, between
+             * the images and right of the wordmark, less the borders the
+             * images bring along. ROUNDING_DP to spare for edge(). */
+            fullWidthDp = 3 * ADLER_SIZE_DP - 2 * LOGO_BORDER_DP - 2 * MARK_BORDER_DP
+                + ROUNDING_DP
+                + LOGO_HEIGHT_DP * aspect(logo) + MARK_HEIGHT_DP * aspect(mark);
+        }
+
+        @Override protected void onMeasure(int w, int h) {
+            try {
+                int width = MeasureSpec.getSize(w);
+                float u = unit(width);
+                measureImage(logo, LOGO_HEIGHT_DP * u);
+                measureImage(mark, MARK_HEIGHT_DP * u);
+                float adlerSize = ADLER_SIZE_DP * u;
+                setMeasuredDimension(width, 2 * edge(adlerSize, LOGO_BORDER_DP * u)
+                    + Math.round(LOGO_HEIGHT_DP * u));
+            } catch (Throwable t) {
+                Log.e(TAG, "header measure failed", t);
+                setMeasuredDimension(0, 0);
             }
-            float d = ctx.getResources().getDisplayMetrics().density;
-            ImageView iv = new ImageView(ctx);
-            iv.setImageDrawable(new BitmapDrawable(ctx.getResources(), bmp));
-            iv.setAdjustViewBounds(true);
-            iv.setMaxWidth(Math.round(maxWidthDp * d));
-            iv.setScaleType(align);
-            header.addView(iv, new LinearLayout.LayoutParams(0,
-                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        } catch (Throwable t) {
-            Log.e(TAG, "image decode failed", t);
+        }
+
+        @Override protected void onLayout(boolean changed, int l, int t, int r, int b) {
+            try {
+                float u = unit(r - l);
+                float adlerSize = ADLER_SIZE_DP * u;
+                int logoEdge = edge(adlerSize, LOGO_BORDER_DP * u);
+                if (logo != null) {
+                    logo.layout(logoEdge, logoEdge,
+                        logoEdge + logo.getMeasuredWidth(), logoEdge + logo.getMeasuredHeight());
+                }
+                if (mark != null) {
+                    int right = r - l - edge(adlerSize, MARK_BORDER_DP * u);
+                    int markTop = logoEdge + Math.round(MARK_DROP_DP * u);
+                    mark.layout(right - mark.getMeasuredWidth(), markTop,
+                        right, markTop + mark.getMeasuredHeight());
+                }
+            } catch (Throwable th) {
+                Log.e(TAG, "header layout failed", th);
+            }
+        }
+
+        /* Pixels per dp of the sizes above: the display density, or less if
+         * the header does not fit the given width at that. */
+        private float unit(int widthPx) {
+            return Math.min(getResources().getDisplayMetrics().density, widthPx / fullWidthDp);
+        }
+
+        /* Distance in pixels from an edge of the header to an image, so that
+         * the artwork inside the image's border is one adlerSize away from
+         * that edge. Both parts are rounded towards a wider zone, so that it
+         * is not cut short even by a pixel the artwork only partly covers. */
+        private static int edge(float adlerSize, float border) {
+            return (int) Math.ceil(adlerSize) - (int) Math.floor(border);
+        }
+
+        private static void measureImage(ImageView iv, float heightPx) {
+            if (iv != null) {
+                int width = Math.round(heightPx * aspect(iv));
+                int height = Math.round(heightPx);
+                iv.measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY),
+                    MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY));
+            }
+        }
+
+        /* Width over height of the bitmap; 0 for a missing image. */
+        private static float aspect(ImageView iv) {
+            if (iv == null) {
+                return 0;
+            }
+            Drawable d = iv.getDrawable();
+            return (float) d.getIntrinsicWidth() / d.getIntrinsicHeight();
+        }
+
+        /* The PNGs are embedded at full resolution; the view is given its
+         * on-screen size by onMeasure() and scales the bitmap to it. */
+        private ImageView addImage(Context ctx, String b64) {
+            try {
+                byte[] png = Base64.decode(b64, Base64.DEFAULT);
+                Bitmap bmp = BitmapFactory.decodeByteArray(png, 0, png.length);
+                if (bmp == null || bmp.getWidth() <= 0 || bmp.getHeight() <= 0) {
+                    return null;
+                }
+                ImageView iv = new ImageView(ctx);
+                iv.setImageDrawable(new BitmapDrawable(ctx.getResources(), bmp));
+                iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
+                addView(iv);
+                return iv;
+            } catch (Throwable t) {
+                Log.e(TAG, "image decode failed", t);
+                return null;
+            }
         }
     }
 
